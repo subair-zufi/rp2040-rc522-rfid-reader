@@ -50,8 +50,8 @@ loop():
   if RC522 reports a NEW card AND UID read succeeds:
       uid[4]  = card UID bytes
       s       = formatDecimal10(uid)      // e.g. "0077836993"
-      Keyboard.print(s)
-      Keyboard.write('\n')                // Enter
+      for each digit in s: tapKey(digit)  // press+release HID keycode
+      tapKey(ENTER)
       halt the card (PICC_HaltA / stop crypto)
       delay(debounce ~1000 ms)
 ```
@@ -59,10 +59,12 @@ loop():
 ## Firmware stack
 
 - **Core:** earlephilhower `arduino-pico` (NOT the official mbed core) — provides
-  built-in `Keyboard.h`, Adafruit TinyUSB, and a native `waveshare_rp2040_zero`
-  board definition.
+  Adafruit TinyUSB and a native `waveshare_rp2040_zero` board definition.
 - **RFID library:** `miguelbalboa/MFRC522`.
-- **USB device class:** HID keyboard via TinyUSB (`-DUSE_TINYUSB`).
+- **USB device class:** HID keyboard via **Adafruit TinyUSB** (`Adafruit_USBD_HID`,
+  `-DUSE_TINYUSB`). The core's bundled `Keyboard.h` wrapper is broken in the
+  installed core build (it `#include`s a missing `<tusb-hid.h>`), so we drive HID
+  directly: build a keyboard report descriptor and tap one keycode at a time.
 
 ### `platformio.ini`
 
