@@ -13,6 +13,7 @@ constexpr uint8_t PIN_MISO = 4; // GP4  MISO (SPI0 RX)
 
 constexpr uint32_t DEBOUNCE_MS = 1000; // one tap = one output
 constexpr uint8_t  KEY_GAP_MS  = 8;    // press/release pacing per key
+constexpr uint32_t STATUS_MS   = 2000; // diagnostic heartbeat over Serial
 
 MFRC522 rfid(PIN_SS, PIN_RST);
 
@@ -37,7 +38,32 @@ static uint8_t digitKeycode(char d) {
   return (d == '0') ? HID_KEY_0 : (uint8_t)(HID_KEY_1 + (d - '1'));
 }
 
+// Write-path test: force antenna ON, read TxControlReg back, report if it stuck.
+static void reportRc522Status() {
+  rfid.PCD_AntennaOn();                       // writes 0x03 into TxControlReg bits
+  byte v  = rfid.PCD_ReadRegister(MFRC522::VersionReg);
+  byte tx = rfid.PCD_ReadRegister(MFRC522::TxControlReg);
+  byte cmd = rfid.PCD_ReadRegister(MFRC522::CommandReg);
+  bool antennaOn = (tx & 0x03) == 0x03;       // Tx1RFEn & Tx2RFEn
+
+  Serial.print(F("VersionReg=0x"));    Serial.print(v, HEX);
+  Serial.print(F("  CommandReg=0x"));  Serial.print(cmd, HEX);
+  Serial.print(F("  TxControlReg=0x"));Serial.print(tx, HEX);
+  Serial.print(F("  antennaField=")); Serial.println(antennaOn ? F("ON") : F("OFF"));
+
+  if (v == 0x00 || v == 0xFF) {
+    Serial.println(F("  -> NO SPI LINK at all."));
+  } else if (!antennaOn) {
+    Serial.println(F("  -> WRITE FAILED: AntennaOn did not stick. SPI writes are bad"));
+    Serial.println(F("     (loose MOSI=GP3 or SCK=GP2, long wires, or noise)."));
+  } else {
+    Serial.println(F("  -> Field ON. Tap an ISO14443A card now."));
+  }
+}
+
 void setup() {
+  Serial.begin(115200);
+
   // Route SPI0 to the wired pins BEFORE SPI.begin().
   SPI.setSCK(PIN_SCK);
   SPI.setTX(PIN_MOSI);
@@ -47,23 +73,31 @@ void setup() {
   rfid.PCD_Init();
 
   usb_hid.begin();
-  while (!TinyUSBDevice.mounted()) delay(1); // wait until host enumerates us
+  // Wait for host enumeration, but never hang forever (works headless too).
+  uint32_t t0 = millis();
+  while (!TinyUSBDevice.mounted() && millis() - t0 < 5000) delay(1);
 }
 
 void loop() {
-  if (!rfid.PICC_IsNewCardPresent()) return;
-  if (!rfid.PICC_ReadCardSerial()) return;
-
-  if (rfid.uid.size >= 4) {
-    char out[11];
-    formatDecimal10(rfid.uid.uidByte, out);
-    for (uint8_t i = 0; i < 10; i++) {
-      tapKey(digitKeycode(out[i]));
-    }
-    tapKey(HID_KEY_ENTER);
+  static uint32_t lastStatus = 0;
+  if (millis() - lastStatus >= STATUS_MS) {
+    lastStatus = millis();
+    reportRc522Status();
   }
 
-  rfid.PICC_HaltA();
-  rfid.PCD_StopCrypto1();
-  delay(DEBOUNCE_MS);
+  if (rfid.PICC_IsNewCardPresent() && rfid.PICC_ReadCardSerial()) {
+    if (rfid.uid.size >= 4) {
+      char out[11];
+      formatDecimal10(rfid.uid.uidByte, out);
+      Serial.print(F("CARD read, typing: "));
+      Serial.println(out);
+      for (uint8_t i = 0; i < 10; i++) {
+        tapKey(digitKeycode(out[i]));
+      }
+      tapKey(HID_KEY_ENTER);
+    }
+    rfid.PICC_HaltA();
+    rfid.PCD_StopCrypto1();
+    delay(DEBOUNCE_MS);
+  }
 }
