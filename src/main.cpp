@@ -38,6 +38,28 @@ static uint8_t digitKeycode(char d) {
   return (d == '0') ? HID_KEY_0 : (uint8_t)(HID_KEY_1 + (d - '1'));
 }
 
+// Print `len` bytes as uppercase, zero-padded hex. `spaced` adds a space
+// between bytes (02 5B 27 04) for readability; the line always ends in newline.
+static void printHexBytes(const uint8_t *b, uint8_t len, bool spaced) {
+  for (uint8_t i = 0; i < len; i++) {
+    if (b[i] < 0x10) Serial.print('0');
+    Serial.print(b[i], HEX);
+    if (spaced && i + 1 < len) Serial.print(' ');
+  }
+  if (spaced) Serial.println();
+}
+
+// Same as printHexBytes but in reverse (little-endian) byte order.
+static void printHexBytesReversed(const uint8_t *b, uint8_t len, bool spaced) {
+  for (uint8_t i = 0; i < len; i++) {
+    uint8_t v = b[len - 1 - i];
+    if (v < 0x10) Serial.print('0');
+    Serial.print(v, HEX);
+    if (spaced && i + 1 < len) Serial.print(' ');
+  }
+  if (spaced) Serial.println();
+}
+
 // Write-path test: force antenna ON, read TxControlReg back, report if it stuck.
 static void reportRc522Status() {
   rfid.PCD_AntennaOn();                       // writes 0x03 into TxControlReg bits
@@ -89,7 +111,21 @@ void loop() {
     if (rfid.uid.size >= 4) {
       char out[11];
       formatDecimal10(rfid.uid.uidByte, out);
-      Serial.print(F("CARD read, typing: "));
+
+      // Show the full conversion chain over Serial.
+      Serial.println(F("CARD read"));
+      Serial.print(F("  UID                   : "));
+      printHexBytes(rfid.uid.uidByte, 4, false);
+      Serial.println();
+      Serial.print(F("  UID hex (big-endian)  : "));
+      printHexBytes(rfid.uid.uidByte, 4, true);
+      Serial.print(F("  reversed (little-end) : "));
+      printHexBytesReversed(rfid.uid.uidByte, 4, true);
+      Serial.print(F("  decimal (typed)       : "));
+      Serial.println(out);
+      Serial.print(F("  -> "));
+      printHexBytes(rfid.uid.uidByte, 4, false);
+      Serial.print(F(" -> "));
       Serial.println(out);
       for (uint8_t i = 0; i < 10; i++) {
         tapKey(digitKeycode(out[i]));
