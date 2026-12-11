@@ -232,11 +232,15 @@ static void proof(const char* label, const uint8_t nonce[8], uint8_t out[32]) {
 
 static void reply(const char* s) { Serial.println(s); }
 
+// Streams hex one byte at a time, so any length is safe (no fixed buffer).
 static void replyHex(const char* prefix, const uint8_t* b, size_t n) {
-  char hex[2 * 32 + 1];
-  hexEncode(b, n, hex);
   Serial.print(prefix);
-  Serial.println(hex);
+  for (size_t i = 0; i < n; i++) {
+    char two[3];
+    hexEncode(b + i, 1, two);
+    Serial.print(two);
+  }
+  Serial.println();
 }
 
 static void cmdHello() {
