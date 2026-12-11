@@ -1,37 +1,49 @@
 # RP2040 RC522 USB Host — RFID-to-Keyboard
 
 Turn a **Waveshare RP2040-Zero** and an **MFRC522 (RC522)** RFID module into a
-plug-and-play USB RFID reader. Tap a 13.56 MHz card and the board "types" the
-card's UID — as a fixed 10-digit number followed by **Enter** — into whatever
-has keyboard focus on the host.
+plug-and-play USB RFID reader. Tap a 13.56 MHz card and the board "types" into
+whatever has keyboard focus on the host, followed by **Enter**. It types either:
 
-No drivers, no app, no config. The host (PC, Mac, or Android) just sees a
-standard USB HID keyboard, exactly like a commercial USB RFID reader.
+- the card's **UID** as a fixed 10-digit number (the default), or
+- a **value you wrote onto the card** with the companion desktop app.
+
+Each read beeps and blinks an external LED.
+
+No drivers are needed for reading. The host (PC, Mac or Android) just sees a
+standard USB HID keyboard, exactly like a commercial USB RFID reader. The
+desktop app is only needed to change the mode or write cards, and it works only
+with readers locked to your key.
 
 ## How it works
 
 On each card tap:
 
-1. The RC522 detects an ISO 14443A card and reads its 4-byte UID.
-2. The firmware converts the UID to a **fixed 10-digit, zero-padded decimal**
-   string. The 4 bytes are read as a single big-endian 32-bit integer
-   (`byte0<<24 | byte1<<16 | byte2<<8 | byte3`), then printed zero-padded.
-   - Example: UID `04 A3 B2 C1` → `0077836993`
-3. The firmware "types" the digits followed by **Enter** over USB HID.
-4. A ~1 second debounce guarantees one physical tap = exactly one line of
+1. The RC522 detects an ISO 14443A card and reads its UID.
+2. **UID mode (default):** the first 4 UID bytes are read as a **little-endian**
+   32-bit integer (`byte3<<24 | byte2<<16 | byte1<<8 | byte0`) and printed as a
+   zero-padded 10-digit decimal. This matches the number printed on most
+   access-control cards.
+   - Example: UID `02 5B 27 04` → `0069688066`
+3. **Value mode:** the firmware reads the value stored on the card and types it.
+   If the card has no value, or isn't a MIFARE Classic card, it types the UID
+   instead and gives the "fallback" double beep.
+4. The firmware "types" the text followed by **Enter** over USB HID.
+5. A ~1 second debounce guarantees one physical tap = exactly one line of
    output, even if the card is held on the reader.
 
 ## Hardware
 
 - Waveshare **RP2040-Zero**
 - **MFRC522 / RC522** RFID module (13.56 MHz)
-- 8 jumper wires
-- ISO 14443A cards or tags (MIFARE Classic, etc.)
+- An LED (any colour) and a **330 Ω** resistor
+- An **active** buzzer (3–5 V), an NPN transistor (S8050, PN2222 or 2N2222) and a
+  **1 kΩ** resistor
+- ISO 14443A cards or tags. Writing values needs **MIFARE Classic 1K** cards,
+  which usually come with RC522 kits.
 
 ## Wiring
 
-The RC522 connects to the RP2040-Zero over **SPI0**. The image below shows the
-exact connections.
+### RC522 (SPI0)
 
 ![RP2040-Zero to RC522 wiring](docs/wiring.png)
 
@@ -48,6 +60,118 @@ exact connections.
 
 > ⚠️ Power the RC522 from **3V3**, never from **5V**. The RC522 is a 3.3V part.
 
+### External LED (GP5)
+
+```
+GP5 ──[330 Ω]──► LED long leg (+, anode)
+                 LED short leg (−, cathode) ── GND
+```
+
+### Active buzzer (GP6, through an NPN transistor)
+
+A buzzer draws ~25–30 mA, which is more than a GPIO pin should supply, so the
+pin switches a transistor instead:
+
+```
+                    5V ── buzzer (+)          (3V3 for a 3 V buzzer)
+                          buzzer (−) ── Collector (C)
+GP6 ──[1 kΩ]── Base (B)
+                          Emitter (E) ── GND
+```
+
+- **S8050 / PN2222 / 2N2222 (TO-92):** with the flat face toward you and legs
+  down, the pins are **E B C**. A BC547 is the reverse: **C B E**.
+- **3-pin buzzer module** (VCC / I/O / GND): it already has a transistor.
+  Connect VCC → 5V, I/O → GP6, GND → GND.
+
+On power-up the reader gives one short beep and blink, so you can check the
+LED and buzzer wiring without a card.
+
+### Feedback
+
+| Event | LED | Buzzer |
+|---|---|---|
+| Good read | 1 blink | 1 short beep |
+| Value mode, card has no value → UID typed | 2 blinks | 2 short beeps |
+| Card written (from the app) | 1 long blink | 1 long beep |
+| Error (write failed, no card within 10 s) | 3 fast blinks | 3 fast beeps |
+| Waiting for a card to write/read | steady on | — |
+
+## Card values
+
+- Stored in **sector 1, blocks 4–6** of a MIFARE Classic 1K card, with the
+  factory key (`FF FF FF FF FF FF`). Sector trailers are never touched, so a
+  card can't be bricked.
+- Up to **46 characters**, limited to **printable ASCII** (letters, digits,
+  space and `!"#$%&'()*+,-./:;<=>?@[\]^_` `` ` `` `{|}~`). A USB keyboard can't
+  reliably type other scripts (Arabic, Malayalam, emoji…).
+- Typed with a **US keyboard layout**. If the host uses another layout, some
+  symbols come out as different characters. Letters and digits are safe on most
+  layouts.
+- The value is **not protected on the card**. Anyone with a generic RFID tool
+  can read it or overwrite it.
+
+## The desktop app (`app/`)
+
+A Rust (egui) app that:
+
+- connects to the reader over its USB serial port and checks it's yours,
+- switches the output mode between **Card UID** and **Written value**,
+- **writes** a value onto a card, or **reads** the value on a card.
+
+Keyboard typing keeps working while the app is connected. Only writing and
+reading pause it, so the card being written isn't typed anywhere.
+
+### Lock
+
+The app and your readers share a secret, so the app only works with your
+readers and your readers only accept commands from your app.
+
+- The app holds a 32-byte **master secret** (`app/secret.key`, gitignored).
+- Each reader gets its own key, `HMAC-SHA256(master, chip ID)`, stored on it
+  once by **Provision this reader**. The firmware never contains the master
+  secret.
+- Each connection runs a mutual challenge–response. A reader that can't prove
+  it holds your key shows **"Not your reader"**, and the app refuses to work
+  with it.
+- Copying the firmware or the whole flash onto another board doesn't pass,
+  because that board's chip ID is different.
+
+> ⚠️ **Limits.** The RP2040 has no protected storage. Someone holding your app
+> file or a reader can, with effort, extract keys. This stops casual copying,
+> not a determined attacker.
+>
+> **Back up `app/secret.key`.** If you lose it or replace it, the app can no
+> longer talk to readers provisioned with it. They keep typing cards, but must
+> be re-flashed with a `flash_nuke.uf2` and provisioned again before the app
+> works with them.
+
+### Build and first run
+
+Requires [Rust](https://rustup.rs).
+
+```bash
+cd app
+cargo run --bin genkey          # once: creates secret.key (refuses to overwrite)
+cargo build --release           # builds target/release/rfid-config
+./target/release/rfid-config
+```
+
+1. Plug in the reader. The app pre-selects it (USB vendor `2E8A`). Click
+   **Connect**.
+2. First time only: click **Provision this reader**.
+3. Choose the **Output mode**, or type a value, click **Write** and tap a card
+   within 10 seconds.
+
+`cargo test` runs the app's protocol and serial-link tests against a simulated
+reader.
+
+### Serial protocol
+
+The app sends line commands at 115200 baud. Protocol lines start with `@`;
+everything else on the port is the diagnostic log. The full protocol is in
+[the design spec](docs/superpowers/specs/2026-12-11-feedback-config-app-design.md).
+
 ## Software
 
 Built with [PlatformIO](https://platformio.org/) on the
@@ -59,6 +183,7 @@ core (not the official mbed core).
 | Core | earlephilhower `arduino-pico` (native `waveshare_rp2040_zero` board) |
 | RFID library | [`miguelbalboa/MFRC522`](https://github.com/miguelbalboa/rfid) |
 | USB HID | Adafruit TinyUSB (`Adafruit_USBD_HID`, built with `-DUSE_TINYUSB`) |
+| Settings | Core `EEPROM` library (last flash sector; survives firmware updates) |
 
 > **Note:** HID is driven directly via Adafruit TinyUSB rather than the core's
 > bundled `Keyboard.h`, which is broken in the installed core build (it
@@ -82,11 +207,14 @@ core (not the official mbed core).
    pio device monitor -b 115200
    ```
 
+Flashing new firmware keeps the reader's mode and key.
+
 ## Usage
 
 1. Plug the board into a USB host.
 2. Open any text field (a text editor, a login box, a spreadsheet cell…).
-3. Tap a card on the RC522. The 10-digit UID + newline is typed automatically.
+3. Tap a card on the RC522. The UID (or the card's value, in value mode) and
+   Enter are typed automatically.
 
 ## Diagnostics
 
@@ -94,7 +222,7 @@ Every ~2 seconds the firmware prints an RC522 status line over Serial that
 verifies the SPI link and that register **writes** stick (not just reads):
 
 ```
-VersionReg=0x92  CommandReg=0x20  TxControlReg=0x83  antennaField=ON
+VersionReg=0x92  CommandReg=0x20  TxControlReg=0x83  antennaField=ON  mode=uid  provisioned=yes
   -> Field ON. Tap an ISO14443A card now.
 ```
 
@@ -104,38 +232,42 @@ VersionReg=0x92  CommandReg=0x20  TxControlReg=0x83  antennaField=ON
 
 ## Testing
 
-The UID formatter is a pure function isolated in `lib/UidFormat/UidFormat.h`, so
-it can be unit-tested on the host (no hardware needed):
+All pure logic is in header-only libraries under `lib/`, unit-tested on the host
+(no hardware needed):
 
 ```bash
 pio test -e native
 ```
 
-Covered cases:
-
-| UID            | Output       |
-| -------------- | ------------ |
-| `00 00 00 00`  | `0000000000` |
-| `04 A3 B2 C1`  | `0077836993` |
-| `FF FF FF FF`  | `4294967295` |
+| Suite | Covers |
+| --- | --- |
+| `test_formatter` | UID → 10-digit decimal (`02 5B 27 04` → `0069688066`, `FF FF FF FF` → `4294967295`) |
+| `test_crypto` | SHA-256 / HMAC-SHA256 (FIPS + RFC 4231 vectors, and the vectors shared with the app) |
+| `test_cardvalue` | Card block layout, the 46-char / printable-ASCII limits |
+| `test_asciihid` | ASCII → US-layout HID keycodes |
+| `test_protocol` | Serial command parsing and hex encoding |
 
 ## Project layout
 
 ```
-src/main.cpp                 Firmware: RC522 → format → USB HID keyboard
-lib/UidFormat/UidFormat.h    Pure UID-to-decimal formatter (unit tested)
-test/test_formatter/         Host-side unit tests
-docs/                        Design spec, plan, and wiring image
+src/main.cpp                 Firmware: RC522, HID typing, LED/buzzer, settings, app protocol
+lib/UidFormat/               UID → decimal formatter
+lib/Sha256Hmac/              SHA-256 + HMAC (for the lock)
+lib/CardValue/               Card value block layout and limits
+lib/AsciiHid/                ASCII → HID keycode (US layout)
+lib/Protocol/                Serial command parsing, hex helpers
+test/                        Host-side unit tests for the libraries
+app/                         Rust desktop app (config + card writer)
+docs/                        Design specs, plans, and wiring image
 platformio.ini               Board, core, and dependency config
 ```
 
 ## Notes & limitations
 
-- Designed for **4-byte UIDs**. The big-endian byte order and 10-digit width
-  are isolated in `formatDecimal10()` so they're trivial to change (e.g. for
-  little-endian or 7-byte UIDs).
-- Intentionally out of scope: LED/buzzer feedback, card whitelists, runtime
-  configuration. Easy to add later given the isolated formatter.
+- UID mode uses the first **4 UID bytes**. Byte order and width are isolated in
+  `formatDecimal10()`.
+- Value mode and writing need MIFARE Classic cards with the factory key.
+  NTAG/Ultralight cards still work in UID mode.
 
 ## License
 

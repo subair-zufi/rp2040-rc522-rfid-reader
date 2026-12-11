@@ -9,7 +9,14 @@ use std::path::Path;
 
 fn main() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("secret.key");
-    let mut file = match OpenOptions::new().write(true).create_new(true).open(&path) {
+    let mut opts = OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600); // owner-only from the moment it exists
+    }
+    let mut file = match opts.open(&path) {
         Ok(f) => f,
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
             eprintln!("{} already exists; not overwriting it.", path.display());
