@@ -1,4 +1,6 @@
-# Builds the desktop app for macOS, Windows and Linux.
+# Builds the desktop app for macOS, Windows and Linux. (macOS runs on the
+# Intel runner, which builds the universal app; Apple-silicon runners were
+# often unavailable.)
 #   - every push / PR touching the app: build check (key-less, no artifacts kept)
 #   - tag v*: public builds with the master key and a GitHub Release with the
 #     downloads (the download page, pages.yml, links to the latest release)
@@ -32,7 +34,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: macOS, os: macos-latest }
+          - { name: macOS, os: macos-15-intel }
           - { name: Windows, os: windows-latest }
           - { name: Linux, os: ubuntu-22.04 }
     defaults:
