@@ -1,0 +1,173 @@
+# Builds the desktop app for macOS, Windows and Linux.
+#   - every push / PR touching the app: build check (key-less, no artifacts kept)
+#   - tag v*: public builds with the master key, a GitHub Release with the
+#     downloads, and the download page on GitHub Pages
+#   - manual run: rebuild and redeploy the Pages site only
+# Needs the repository secret RFID_MASTER_KEY (the 64 hex chars of app/secret.key).
+name: Release
+
+on:
+  push:
+    branches: [main, main-hhio77]
+    tags: ["v*"]
+    paths: ["app/**", "site/**", ".github/workflows/release.yml"]
+  pull_request:
+    paths: ["app/**", ".github/workflows/release.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  RELEASE: ${{ startsWith(github.ref, 'refs/tags/v') }}
+
+jobs:
+  build:
+    if: github.event_name != 'workflow_dispatch'
+    name: build (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: macOS, os: macos-14 }
+          - { name: Windows, os: windows-latest }
+          - { name: Linux, os: ubuntu-22.04 }
+    defaults:
+      run:
+        shell: bash
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.name == 'macOS' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: app
+
+      - name: Linux packages
+        if: matrix.name == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libudev-dev pkg-config
+
+      - name: Tests
+        run: cargo test --locked
+
+      - name: Master key
+        if: env.RELEASE == 'true'
+        env:
+          KEY: ${{ secrets.RFID_MASTER_KEY }}
+        run: |
+          KEY=$(printf '%s' "$KEY" | tr -d '[:space:]')
+          if ! [[ "$KEY" =~ ^[0-9a-fA-F]{64}$ ]]; then
+            echo "::error::Repository secret RFID_MASTER_KEY is missing or not 64 hex characters."
+            exit 1
+          fi
+          echo "FEATURES=--features public" >> "$GITHUB_ENV"
+
+      - name: Build (macOS, universal)
+        if: matrix.name == 'macOS'
+        env:
+          RFID_MASTER_KEY: ${{ env.RELEASE == 'true' && secrets.RFID_MASTER_KEY || '' }}
+          MACOSX_DEPLOYMENT_TARGET: "11.0"
+        run: |
+          cargo build --locked --release $FEATURES --bin rfid-config --target aarch64-apple-darwin
+          cargo build --locked --release $FEATURES --bin rfid-config --target x86_64-apple-darwin
+          mkdir -p dist
+          lipo -create -output dist/rfid-config \
+            target/aarch64-apple-darwin/release/rfid-config \
+            target/x86_64-apple-darwin/release/rfid-config
+          BIN="$PWD/dist/rfid-config" OUT="$PWD/dist" ./bundle-macos.sh
+          codesign --force --deep --sign - "dist/RFID Reader Config.app"
+          (cd dist && ditto -c -k --keepParent "RFID Reader Config.app" ../RFID-Reader-Config-macOS.zip)
+
+      - name: Build (Windows)
+        if: matrix.name == 'Windows'
+        env:
+          RFID_MASTER_KEY: ${{ env.RELEASE == 'true' && secrets.RFID_MASTER_KEY || '' }}
+        run: |
+          cargo build --locked --release $FEATURES --bin rfid-config
+          mkdir -p dist
+          cp target/release/rfid-config.exe "dist/RFID Reader Config.exe"
+          (cd dist && 7z a ../RFID-Reader-Config-Windows.zip "RFID Reader Config.exe")
+
+      - name: Build (Linux)
+        if: matrix.name == 'Linux'
+        env:
+          RFID_MASTER_KEY: ${{ env.RELEASE == 'true' && secrets.RFID_MASTER_KEY || '' }}
+        run: |
+          cargo build --locked --release $FEATURES --bin rfid-config
+          mkdir -p dist/rfid-reader-config
+          cp target/release/rfid-config dist/rfid-reader-config/
+          cat > dist/rfid-reader-config/README.txt <<'TXT'
+          RFID Reader Config (Linux x86_64)
+
+          Run:  ./rfid-config
+
+          If the reader's port can't be opened, add yourself to the serial group
+          once, then log out and back in:
+              sudo usermod -aG dialout $USER     (Debian/Ubuntu)
+              sudo usermod -aG uucp $USER        (Arch)
+          TXT
+          tar -C dist -czf RFID-Reader-Config-Linux-x86_64.tar.gz rfid-reader-config
+
+      - name: Upload
+        if: env.RELEASE == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: app-${{ matrix.name }}
+          path: app/RFID-Reader-Config-*
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*
+          generate_release_notes: true
+          body: |
+            Downloads for the RFID Reader Config app: switch a reader's output
+            mode and write values onto cards. It only works with readers that
+            have already been set up (provisioned) for it.
+
+            Download page: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/
+
+  pages:
+    # After a release, or on a manual run (where build and release are skipped).
+    needs: [release]
+    if: always() && (needs.release.result == 'success' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Assemble site
+        run: cp docs/app.jpg docs/wiring.png site/
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+      - id: deploy
+        uses: actions/deploy-pages@v4

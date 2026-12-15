@@ -2,13 +2,17 @@
 # Builds the release app and wraps it as "RFID Reader Config.app" (macOS).
 #   ./bundle-macos.sh            -> target/release/RFID Reader Config.app
 # Copy that .app to /Applications (or anywhere) and double-click it.
+# CI passes BIN=<prebuilt binary> OUT=<dir> to wrap a universal binary instead.
 set -euo pipefail
 cd "$(dirname "$0")"
-cargo build --release --bin rfid-config
-APP="target/release/RFID Reader Config.app"
+if [ -z "${BIN:-}" ]; then
+  cargo build --release --bin rfid-config
+  BIN=target/release/rfid-config
+fi
+APP="${OUT:-target/release}/RFID Reader Config.app"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS"
-cp target/release/rfid-config "$APP/Contents/MacOS/rfid-config"
+cp "$BIN" "$APP/Contents/MacOS/rfid-config"
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

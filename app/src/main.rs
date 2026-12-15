@@ -14,6 +14,7 @@ mod secret {
 
 enum Job {
     Connect(String),
+    #[cfg(not(feature = "public"))]
     Provision,
     SetMode(Mode),
     Write(String),
@@ -76,6 +77,7 @@ fn worker(master: [u8; 32], jobs: Receiver<Job>, events: Sender<Event>, ctx: egu
                     continue;
                 };
                 let result = match job {
+                    #[cfg(not(feature = "public"))]
                     Job::Provision => l.provision(&master).map(|id| Event::Connected {
                         chip: hex::encode(id.chip_id),
                         fw: id.fw,
@@ -188,7 +190,11 @@ impl ConfigApp {
                 }
                 Event::NeedsProvision => {
                     self.status = Status::NeedsProvision;
-                    self.info("This reader has no key yet. Provision it to lock it to this app.");
+                    if cfg!(feature = "public") {
+                        self.error("This reader hasn't been set up for this app. Ask whoever supplied it to set it up.");
+                    } else {
+                        self.info("This reader has no key yet. Provision it to lock it to this app.");
+                    }
                 }
                 Event::NotYours => {
                     self.status = Status::NotYours;
@@ -221,7 +227,7 @@ impl eframe::App for ConfigApp {
             if self.jobs.is_none() {
                 ui.colored_label(
                     egui::Color32::RED,
-                    "No secret key built in. Run `cargo run --bin genkey > secret.key` in app/, then rebuild.",
+                    "No secret key built in. Run `cargo run --bin genkey` in app/, then rebuild.",
                 );
                 return;
             }
@@ -273,6 +279,7 @@ impl eframe::App for ConfigApp {
                     Status::NeedsProvision => {
                         ui.horizontal(|ui| {
                             ui.label("This reader has no key yet.");
+                            #[cfg(not(feature = "public"))]
                             if ui.add_enabled(!self.busy, egui::Button::new("Provision this reader")).clicked() {
                                 self.run(Job::Provision, "Provisioning…");
                             }

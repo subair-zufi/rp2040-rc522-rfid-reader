@@ -9,6 +9,10 @@ whatever has keyboard focus on the host, followed by **Enter**. It types either:
 
 Each read beeps and blinks an external LED.
 
+**Download the app** for macOS, Windows or Linux from the
+[download page](https://subair-zufi.github.io/rp2040-rc522-rfid-reader/) or the
+[latest release](https://github.com/subair-zufi/rp2040-rc522-rfid-reader/releases/latest).
+
 No drivers are needed for reading. The host (PC, Mac or Android) just sees a
 standard USB HID keyboard, exactly like a commercial USB RFID reader. The
 desktop app is only needed to change the mode or write cards, and it works only
@@ -197,6 +201,36 @@ Linux, run `cargo build --release` and start `target/release/rfid-config`.
 `cargo test` runs the app's protocol and serial-link tests against a simulated
 reader.
 
+### Public downloads (CI)
+
+`.github/workflows/release.yml` builds the app on GitHub Actions for macOS
+(universal: Apple silicon + Intel), Windows and Linux x86_64.
+
+- Every push or pull request that touches `app/` runs the tests and a build on
+  all three, without a key and without keeping the files.
+- Pushing a tag `v*` builds the **public** app (`--features public`), attaches
+  the three downloads to a GitHub Release, and deploys the download page
+  (`site/`) to GitHub Pages. Running the workflow by hand redeploys the page
+  only.
+
+The public build has your master key built in, taken from the repository secret
+**`RFID_MASTER_KEY`**, so it works with the readers you've provisioned. It
+leaves out **Provision this reader**, so it can't set up new or copied boards:
+provision readers with your own local build. Anyone can extract the key from a
+public download with effort, so it stops casual misuse, not a determined
+attacker.
+
+Set the secret once (from `app/`, on the machine with `secret.key`):
+
+```bash
+gh secret set RFID_MASTER_KEY --repo subair-zufi/rp2040-rc522-rfid-reader < secret.key
+```
+
+To release: bump `version` in `app/Cargo.toml`, commit, then
+`git tag v0.1.0 && git push origin v0.1.0`. The download links always point to
+the latest release. The builds aren't signed, so macOS and Windows warn on
+first launch (the download page explains how to open them).
+
 ### Bench test from the terminal
 
 `examples/bench.rs` drives a real reader with the same code as the app, which is
@@ -335,6 +369,8 @@ app/bundle-macos.sh          Builds the macOS .app
 app/examples/bench.rs        Command-line bench test against a real reader
 docs/wiring.png / .svg       Wiring diagram
 docs/wiring/                 Diagram generator (make_wiring.py, render.sh)
+site/                        Download page (GitHub Pages)
+.github/workflows/           CI: builds, releases, Pages
 docs/superpowers/            Design specs and implementation plans
 platformio.ini               Board, core, and dependency config
 ```

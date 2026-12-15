@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RFID Reader Config — download</title>
+<meta name="description" content="Desktop app for the RP2040 + RC522 USB RFID reader: switch the output mode and write values onto cards. macOS, Windows and Linux.">
+<style>
+  :root {
+    --bg: #f7f7f5; --fg: #1d1d1b; --muted: #5f5f5a; --line: #e2e1dc;
+    --card: #ffffff; --accent: #0f6b4f; --accent-fg: #ffffff; --warn: #8a5a00;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #151514; --fg: #ececea; --muted: #a3a39d; --line: #2c2c2a;
+            --card: #1e1e1c; --accent: #3fb98b; --accent-fg: #0d1f18; --warn: #e0b04a; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--fg);
+         font: 16px/1.55 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  main { max-width: 880px; margin: 0 auto; padding: 48px 20px 64px; }
+  h1 { font-size: 2rem; line-height: 1.2; margin: 0 0 8px; letter-spacing: -0.01em; }
+  h2 { font-size: 1.2rem; margin: 40px 0 12px; }
+  p.lead { color: var(--muted); font-size: 1.08rem; margin: 0 0 28px; max-width: 62ch; }
+  .version { color: var(--muted); font-size: .9rem; margin-bottom: 14px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 14px; }
+  .dl { display: block; padding: 18px; border: 1px solid var(--line); border-radius: 10px;
+        background: var(--card); color: inherit; text-decoration: none; }
+  .dl:hover { border-color: var(--accent); }
+  .dl strong { display: block; font-size: 1.05rem; }
+  .dl span { color: var(--muted); font-size: .9rem; }
+  .dl.mine { border: 2px solid var(--accent); }
+  .dl.mine::after { content: "Your system"; display: table; margin-top: 10px; padding: 2px 8px;
+        border-radius: 99px; background: var(--accent); color: var(--accent-fg); font-size: .78rem; font-weight: 600; }
+  img { max-width: 100%; height: auto; border-radius: 10px; border: 1px solid var(--line); display: block; }
+  .note { border-left: 3px solid var(--warn); padding: 4px 14px; color: var(--muted); }
+  code { font: .9em ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+         background: var(--card); border: 1px solid var(--line); border-radius: 5px; padding: 1px 5px; }
+  ol li, ul li { margin: 6px 0; }
+  table { border-collapse: collapse; width: 100%; font-size: .95rem; }
+  th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { color: var(--muted); font-weight: 600; }
+  footer { margin-top: 48px; color: var(--muted); font-size: .9rem; }
+  a { color: var(--accent); }
+</style>
+</head>
+<body>
+<main>
+  <h1>RFID Reader Config</h1>
+  <p class="lead">The desktop app for the RP2040 + RC522 USB RFID reader. Switch what the
+    reader types, and write your own values onto cards. The reader keeps working as a
+    plain USB keyboard; you only need this app to change its settings.</p>
+
+  <div class="version" id="version">Latest release</div>
+  <div class="grid">
+    <a class="dl" id="dl-mac" href="https://github.com/subair-zufi/rp2040-rc522-rfid-reader/releases/latest/download/RFID-Reader-Config-macOS.zip">
+      <strong>macOS</strong><span>Apple silicon and Intel · macOS 11 or later · .zip</span></a>
+    <a class="dl" id="dl-win" href="https://github.com/subair-zufi/rp2040-rc522-rfid-reader/releases/latest/download/RFID-Reader-Config-Windows.zip">
+      <strong>Windows</strong><span>Windows 10 and 11, 64-bit · .zip</span></a>
+    <a class="dl" id="dl-linux" href="https://github.com/subair-zufi/rp2040-rc522-rfid-reader/releases/latest/download/RFID-Reader-Config-Linux-x86_64.tar.gz">
+      <strong>Linux</strong><span>x86_64 · .tar.gz</span></a>
+  </div>
+  <p class="note">The app works only with readers that have been set up for it. A
+    reader that hasn't been set up shows “This reader hasn't been set up”; ask whoever
+    supplied it.</p>
+
+  <h2>What it does</h2>
+  <img src="app.jpg" alt="The RFID Reader Config window: reader connection, output mode and write card sections" width="520" height="452">
+  <table style="margin-top:16px">
+    <tr><th>Output mode</th><th>What the reader types when a card is tapped</th></tr>
+    <tr><td>Card UID (default)</td><td>The card's UID as a 10-digit number, then Enter.</td></tr>
+    <tr><td>Written value</td><td>The text you wrote onto the card (up to 46 characters), then Enter. A card with no value still types its UID.</td></tr>
+  </table>
+
+  <h2>Install and first run</h2>
+  <ol>
+    <li>Plug in the reader, then open the app. It picks the reader's port for you. Click <strong>Connect</strong>.</li>
+    <li>Choose the <strong>Output mode</strong>, or type a value, click <strong>Write</strong> and tap a card within 10 seconds.</li>
+  </ol>
+  <p>The downloads aren't signed by Apple or Microsoft, so the first launch shows a warning:</p>
+  <ul>
+    <li><strong>macOS:</strong> unzip and move <em>RFID Reader Config</em> to Applications. If macOS says it
+      can't be opened, go to <em>System Settings → Privacy &amp; Security</em> and click <strong>Open Anyway</strong>.
+      Or run <code>xattr -dr com.apple.quarantine "/Applications/RFID Reader Config.app"</code> once.</li>
+    <li><strong>Windows:</strong> unzip and run <em>RFID Reader Config.exe</em>. If SmartScreen appears,
+      click <strong>More info → Run anyway</strong>.</li>
+    <li><strong>Linux:</strong> <code>tar xzf RFID-Reader-Config-Linux-x86_64.tar.gz</code>, then
+      <code>./rfid-reader-config/rfid-config</code>. If the port can't be opened, run
+      <code>sudo usermod -aG dialout $USER</code> once and log in again.</li>
+  </ul>
+
+  <h2>Feedback on the reader</h2>
+  <table>
+    <tr><th>Event</th><th>LED</th><th>Buzzer</th></tr>
+    <tr><td>Good read</td><td>1 blink</td><td>1 short beep</td></tr>
+    <tr><td>Value mode, card has no value (UID typed)</td><td>2 blinks</td><td>2 short beeps</td></tr>
+    <tr><td>Card written</td><td>1 long blink</td><td>1 long beep</td></tr>
+    <tr><td>Error: tap again, write failed, or no card within 10 s</td><td>3 fast blinks</td><td>3 fast beeps</td></tr>
+  </table>
+
+  <h2>Building your own reader</h2>
+  <p>Waveshare RP2040-Zero, an RC522 module, an LED and an active buzzer.</p>
+  <img src="wiring.png" alt="Wiring diagram: RP2040-Zero to RC522, external LED on GP5 and active buzzer on GP6" width="1240" height="820">
+  <p>Firmware, wiring and build steps are in the
+    <a href="https://github.com/subair-zufi/rp2040-rc522-rfid-reader">source repository</a>.</p>
+
+  <footer>
+    <a href="https://github.com/subair-zufi/rp2040-rc522-rfid-reader/releases">All releases</a> ·
+    <a href="https://github.com/subair-zufi/rp2040-rc522-rfid-reader">Source on GitHub</a>
+  </footer>
+</main>
+<script>
+  // Highlight the download for this computer.
+  (function () {
+    var ua = navigator.userAgent, id = null;
+    if (/Windows/.test(ua)) id = "dl-win";
+    else if (/Mac OS X|Macintosh/.test(ua) && !/iPhone|iPad/.test(ua)) id = "dl-mac";
+    else if (/Linux/.test(ua) && !/Android/.test(ua)) id = "dl-linux";
+    if (id) document.getElementById(id).classList.add("mine");
+  })();
+  // Show the latest version number.
+  fetch("https://api.github.com/repos/subair-zufi/rp2040-rc522-rfid-reader/releases/latest")
+    .then(function (r) { return r.ok ? r.json() : null; })
+    .then(function (rel) {
+      if (rel && rel.tag_name) document.getElementById("version").textContent =
+        "Latest release: " + rel.tag_name + " · " + new Date(rel.published_at).toLocaleDateString();
+    })
+    .catch(function () {});
+</script>
+</body>
+</html>
