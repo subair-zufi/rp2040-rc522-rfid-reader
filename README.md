@@ -208,10 +208,12 @@ reader.
 
 - Every push or pull request that touches `app/` runs the tests and a build on
   all three, without a key and without keeping the files.
-- Pushing a tag `v*` builds the **public** app (`--features public`), attaches
-  the three downloads to a GitHub Release, and deploys the download page
-  (`site/`) to GitHub Pages. Running the workflow by hand redeploys the page
-  only.
+- Pushing a tag `v*` builds the **public** app (`--features public`) and
+  attaches the three downloads to a GitHub Release.
+- `.github/workflows/pages.yml` deploys the download page (`site/`) to GitHub
+  Pages when it changes on `main`. It links to the latest release, so a new
+  release needs no redeploy. Pages must be turned on once: **Settings → Pages →
+  Source: GitHub Actions**.
 
 The public build has your master key built in, taken from the repository secret
 **`RFID_MASTER_KEY`**, so it works with the readers you've provisioned. It

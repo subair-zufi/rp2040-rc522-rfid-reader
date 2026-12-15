@@ -1,8 +1,7 @@
 # Builds the desktop app for macOS, Windows and Linux.
 #   - every push / PR touching the app: build check (key-less, no artifacts kept)
-#   - tag v*: public builds with the master key, a GitHub Release with the
-#     downloads, and the download page on GitHub Pages
-#   - manual run: rebuild and redeploy the Pages site only
+#   - tag v*: public builds with the master key and a GitHub Release with the
+#     downloads (the download page, pages.yml, links to the latest release)
 # Needs the repository secret RFID_MASTER_KEY (the 64 hex chars of app/secret.key).
 name: Release
 
@@ -10,10 +9,9 @@ on:
   push:
     branches: [main, main-hhio77]
     tags: ["v*"]
-    paths: ["app/**", "site/**", ".github/workflows/release.yml"]
+    paths: ["app/**", ".github/workflows/release.yml"]
   pull_request:
     paths: ["app/**", ".github/workflows/release.yml"]
-  workflow_dispatch:
 
 permissions:
   contents: read
@@ -28,14 +26,13 @@ env:
 
 jobs:
   build:
-    if: github.event_name != 'workflow_dispatch'
     name: build (${{ matrix.name }})
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { name: macOS, os: macos-14 }
+          - { name: macOS, os: macos-latest }
           - { name: Windows, os: windows-latest }
           - { name: Linux, os: ubuntu-22.04 }
     defaults:
@@ -150,24 +147,3 @@ jobs:
 
             Download page: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/
 
-  pages:
-    # After a release, or on a manual run (where build and release are skipped).
-    needs: [release]
-    if: always() && (needs.release.result == 'success' || github.event_name == 'workflow_dispatch')
-    runs-on: ubuntu-latest
-    permissions:
-      pages: write
-      id-token: write
-    environment:
-      name: github-pages
-      url: ${{ steps.deploy.outputs.page_url }}
-    steps:
-      - uses: actions/checkout@v4
-      - name: Assemble site
-        run: cp docs/app.jpg docs/wiring.png site/
-      - uses: actions/configure-pages@v5
-      - uses: actions/upload-pages-artifact@v3
-        with:
-          path: site
-      - id: deploy
-        uses: actions/deploy-pages@v4
