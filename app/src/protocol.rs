@@ -156,6 +156,7 @@ mod tests {
         assert_eq!(validate_value("a\n"), Err(ValueError::BadChar('\n')));
         assert_eq!(validate_value("café"), Err(ValueError::BadChar('é')));
         assert_eq!(validate_value(" ~EMP-0042"), Ok(()));
+        assert_eq!(validate_value(&"é".repeat(47)), Err(ValueError::BadChar('é')));
     }
 
     #[test]

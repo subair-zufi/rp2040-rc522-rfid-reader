@@ -5,3 +5,4 @@
 .vscode/ipch
 ._*
 .superpowers/
+.DS_Store

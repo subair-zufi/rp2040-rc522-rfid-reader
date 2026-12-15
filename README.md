@@ -43,9 +43,32 @@ On each card tap:
 
 ## Wiring
 
-### RC522 (SPI0)
+![Wiring: RP2040-Zero, RC522, external LED and active buzzer](docs/wiring.png)
 
-![RP2040-Zero to RC522 wiring](docs/wiring.png)
+### All connections
+
+| From | To (RP2040-Zero) | Notes |
+| --- | --- | --- |
+| RC522 SDA (SS/CS) | **GP1** | SPI chip select |
+| RC522 SCK | **GP2** | SPI0 clock |
+| RC522 MOSI | **GP3** | SPI0 TX |
+| RC522 MISO | **GP4** | SPI0 RX |
+| RC522 RST | **GP0** | Reset |
+| RC522 IRQ | — | Not connected |
+| RC522 3.3V | **3V3** | ⚠️ never 5V |
+| RC522 GND | **GND** | |
+| LED long leg (+) | **GP5** through **330 Ω** | short leg (−) → GND |
+| Transistor base (B) | **GP6** through **1 kΩ** | NPN S8050 / PN2222 / 2N2222 |
+| Buzzer (+) | **5V** | buzzer (−) → transistor collector (C) |
+| Transistor emitter (E) | **GND** | |
+
+All grounds (board, RC522, LED, transistor emitter) are joined.
+
+The diagram is generated: edit `docs/wiring/make_wiring.py`, then run
+`python3 docs/wiring/make_wiring.py && docs/wiring/render.sh` (needs Google
+Chrome) to rebuild `docs/wiring.svg` and `docs/wiring.png`.
+
+### RC522 (SPI0)
 
 | RC522 pin    | RP2040-Zero | Function                                          |
 | ------------ | ----------- | ------------------------------------------------- |
@@ -113,6 +136,8 @@ LED and buzzer wiring without a card.
 
 ## The desktop app (`app/`)
 
+![RFID Reader Config app](docs/app.jpg)
+
 A Rust (egui) app that:
 
 - connects to the reader over its USB serial port and checks it's yours,
@@ -153,9 +178,12 @@ Requires [Rust](https://rustup.rs).
 ```bash
 cd app
 cargo run --bin genkey          # once: creates secret.key (refuses to overwrite)
-cargo build --release           # builds target/release/rfid-config
-./target/release/rfid-config
+./bundle-macos.sh               # macOS: builds "target/release/RFID Reader Config.app"
+open "target/release/RFID Reader Config.app"
 ```
+
+Copy `RFID Reader Config.app` to `/Applications` if you like. On Windows or
+Linux, run `cargo build --release` and start `target/release/rfid-config`.
 
 1. Plug in the reader. The app pre-selects it (USB vendor `2E8A`). Click
    **Connect**.
@@ -165,6 +193,24 @@ cargo build --release           # builds target/release/rfid-config
 
 `cargo test` runs the app's protocol and serial-link tests against a simulated
 reader.
+
+### Bench test from the terminal
+
+`examples/bench.rs` drives a real reader with the same code as the app, which is
+handy for checking a new build or a new board (`write` and `read` wait up to
+2 minutes for a tap):
+
+```bash
+cd app
+P=/dev/cu.usbmodem113101        # your reader's port (ls /dev/cu.usbmodem*)
+cargo run --release --example bench -- $P status
+cargo run --release --example bench -- $P provision
+cargo run --release --example bench -- $P mode value      # or: mode uid
+cargo run --release --example bench -- $P write EMP-0042
+cargo run --release --example bench -- $P read
+```
+
+Close the app first: only one program can have the serial port open.
 
 ### Serial protocol
 
@@ -247,6 +293,17 @@ pio test -e native
 | `test_asciihid` | ASCII → US-layout HID keycodes |
 | `test_protocol` | Serial command parsing and hex encoding |
 
+The desktop app has its own tests (protocol, lock handshake and serial link,
+against a simulated reader):
+
+```bash
+cd app && cargo test
+```
+
+Tested on hardware (RP2040-Zero + RC522, macOS): provisioning, the lock
+(commands refused without the key), mode switching, writing a MIFARE Classic
+card with read-back verification, and reading the value back.
+
 ## Project layout
 
 ```
@@ -258,7 +315,11 @@ lib/AsciiHid/                ASCII → HID keycode (US layout)
 lib/Protocol/                Serial command parsing, hex helpers
 test/                        Host-side unit tests for the libraries
 app/                         Rust desktop app (config + card writer)
-docs/                        Design specs, plans, and wiring image
+app/bundle-macos.sh          Builds the macOS .app
+app/examples/bench.rs        Command-line bench test against a real reader
+docs/wiring.png / .svg       Wiring diagram
+docs/wiring/                 Diagram generator (make_wiring.py, render.sh)
+docs/superpowers/            Design specs and implementation plans
 platformio.ini               Board, core, and dependency config
 ```
 

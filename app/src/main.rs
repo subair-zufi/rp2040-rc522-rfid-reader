@@ -307,7 +307,7 @@ impl eframe::App for ConfigApp {
                     ui.label(egui::RichText::new("Write card").strong());
                     ui.horizontal(|ui| {
                         ui.add(egui::TextEdit::singleline(&mut self.value).desired_width(320.0).hint_text("Value to store on the card"));
-                        ui.label(format!("{} / {VALUE_MAX}", self.value.len()));
+                        ui.label(format!("{} / {VALUE_MAX}", self.value.chars().count()));
                     });
                     let check = protocol::validate_value(&self.value);
                     if let Err(e) = &check {
