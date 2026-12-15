@@ -26,7 +26,10 @@ On each card tap:
    - Example: UID `02 5B 27 04` → `0069688066`
 3. **Value mode:** the firmware reads the value stored on the card and types it.
    If the card has no value, or isn't a MIFARE Classic card, it types the UID
-   instead and gives the "fallback" double beep.
+   instead and gives the "fallback" double beep. If the card's memory can't be
+   read cleanly (a very fast or distant tap), it retries for up to 0.4 s; if it
+   still fails it types **nothing** and gives the error beep, so tap again.
+   It never types the UID in place of a value it couldn't read.
 4. The firmware "types" the text followed by **Enter** over USB HID.
 5. A ~1 second debounce guarantees one physical tap = exactly one line of
    output, even if the card is held on the reader.
@@ -117,7 +120,7 @@ LED and buzzer wiring without a card.
 | Good read | 1 blink | 1 short beep |
 | Value mode, card has no value → UID typed | 2 blinks | 2 short beeps |
 | Card written (from the app) | 1 long blink | 1 long beep |
-| Error (write failed, no card within 10 s) | 3 fast blinks | 3 fast beeps |
+| Error: value couldn't be read (tap again), write failed, no card within 10 s | 3 fast blinks | 3 fast beeps |
 | Waiting for a card to write/read | steady on | — |
 
 ## Card values
@@ -268,13 +271,26 @@ Every ~2 seconds the firmware prints an RC522 status line over Serial that
 verifies the SPI link and that register **writes** stick (not just reads):
 
 ```
-VersionReg=0x92  CommandReg=0x20  TxControlReg=0x83  antennaField=ON  mode=uid  provisioned=yes
+VersionReg=0x92  CommandReg=0x20  TxControlReg=0x83  antennaField=ON  gain=max  mode=uid  provisioned=yes
   -> Field ON. Tap an ISO14443A card now.
 ```
 
 - `VersionReg=0x00` or `0xFF` → **no SPI link** (check all wiring/power).
 - `antennaField=OFF` → SPI **writes** are failing — usually a loose
   `MOSI=GP3` or `SCK=GP2`, wires that are too long, or noise.
+- The receiver gain is set to maximum (48 dB) at start-up. Quick taps are read
+  while the card is still far from the antenna, where the default gain gave
+  garbled replies during the value read.
+
+In value mode each tap also logs how the value read went, e.g.:
+
+```
+CARD read
+  decimal (UID)         : 0113886519
+  value read attempt 1 failed at read: Collision detected.
+  value read OK after 2 attempts, 1 re-select misses (98 ms)
+  value (typed)         : ZUBAIR
+```
 
 ## Testing
 

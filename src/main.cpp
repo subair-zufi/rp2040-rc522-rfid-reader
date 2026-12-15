@@ -28,6 +28,8 @@ constexpr uint32_t DEBOUNCE_MS     = 1000;            // one tap = one output
 constexpr uint8_t  KEY_GAP_MS      = 8;               // press/release pacing per key
 constexpr uint32_t STATUS_MS       = 2000;            // diagnostic heartbeat over Serial
 constexpr uint32_t CARD_WAIT_MS    = 10000;           // @WRITE / @READ wait for a card
+constexpr uint32_t VALUE_READ_WINDOW_MS = 400;        // a quick tap is first caught at the edge
+constexpr uint16_t VALUE_RETRY_MS       = 25;         //   of the field; keep retrying this long
 constexpr uint32_t SESSION_IDLE_MS = 10UL * 60 * 1000; // app session expires after 10 min idle
 
 constexpr const char* FW_VERSION = "2.0";
@@ -139,29 +141,84 @@ static bool isClassic() {
          t == MFRC522::PICC_TYPE_MIFARE_MINI;
 }
 
+static MFRC522::StatusCode lastStatus = MFRC522::STATUS_OK; // for diagnostics
+
 static bool authSector1() {
   MFRC522::MIFARE_Key key;
   for (uint8_t i = 0; i < 6; i++) key.keyByte[i] = 0xFF;
-  return rfid.PCD_Authenticate(MFRC522::PICC_CMD_MF_AUTH_KEY_A, TRAILER_BLOCK, &key,
-                               &rfid.uid) == MFRC522::STATUS_OK;
+  lastStatus = rfid.PCD_Authenticate(MFRC522::PICC_CMD_MF_AUTH_KEY_A, TRAILER_BLOCK, &key,
+                                     &rfid.uid);
+  return lastStatus == MFRC522::STATUS_OK;
 }
 
 static bool readBlocks(uint8_t out[CARD_VALUE_BYTES]) {
   for (uint8_t b = 0; b < 3; b++) {
     uint8_t buf[18];
     uint8_t size = sizeof buf;
-    if (rfid.MIFARE_Read(VALUE_BLOCK0 + b, buf, &size) != MFRC522::STATUS_OK) return false;
+    lastStatus = rfid.MIFARE_Read(VALUE_BLOCK0 + b, buf, &size);
+    if (lastStatus != MFRC522::STATUS_OK) return false;
     memcpy(out + 16 * b, buf, 16);
   }
   return true;
 }
 
-// Reads the value on the currently selected card. False = no value / not readable.
-static bool readCardValue(char out[CARD_VALUE_MAX + 1], size_t* len) {
-  if (!isClassic() || !authSector1()) return false;
+enum class ReadResult { Value, NoValue, Error };
+
+// One attempt on the currently selected card. Error = the radio exchange failed
+// (worth retrying); NoValue = the card answered but holds no valid value.
+static ReadResult readCardValueOnce(char out[CARD_VALUE_MAX + 1], size_t* len,
+                                    const char** step) {
+  if (!isClassic()) { *step = "not-classic"; return ReadResult::NoValue; }
+  if (!authSector1()) { *step = "auth"; return ReadResult::Error; }
   uint8_t blk[CARD_VALUE_BYTES];
-  if (!readBlocks(blk)) return false;
-  return decodeCardValue(blk, out, len);
+  if (!readBlocks(blk)) { *step = "read"; return ReadResult::Error; }
+  if (!decodeCardValue(blk, out, len) || *len == 0) { *step = "empty"; return ReadResult::NoValue; }
+  return ReadResult::Value;
+}
+
+// Wakes and re-selects the card after a failed exchange; true if the same card answered.
+static bool reselect(const uint8_t uid4[4]) {
+  rfid.PCD_StopCrypto1();
+  delay(VALUE_RETRY_MS);
+  uint8_t atqa[2];
+  uint8_t sz = sizeof atqa;
+  if (rfid.PICC_WakeupA(atqa, &sz) != MFRC522::STATUS_OK || !rfid.PICC_ReadCardSerial())
+    return false;
+  return memcmp(rfid.uid.uidByte, uid4, 4) == 0;
+}
+
+// Reads the value on the selected card. A quick tap is often caught while the
+// card is still at the edge of the field, where the short UID exchange works but
+// the longer encrypted read fails, so radio errors are retried (re-selecting the
+// same card) for up to VALUE_READ_WINDOW_MS. Logs what happened over Serial.
+static ReadResult readCardValue(char out[CARD_VALUE_MAX + 1], size_t* len) {
+  uint8_t uid4[4];
+  memcpy(uid4, rfid.uid.uidByte, 4);
+  const uint32_t start = millis();
+  uint8_t attempts = 0, misses = 0;
+  bool selected = true;
+  const char* step = "";
+  while (true) {
+    if (selected) {
+      attempts++;
+      ReadResult r = readCardValueOnce(out, len, &step);
+      if (r != ReadResult::Error) {
+        if (attempts > 1 || misses > 0)
+          Serial.printf("  value read OK after %u attempts, %u re-select misses (%lu ms)\n",
+                        attempts, misses, (unsigned long)(millis() - start));
+        if (r == ReadResult::NoValue) Serial.printf("  card holds no value (%s)\n", step);
+        return r;
+      }
+      Serial.printf("  value read attempt %u failed at %s: %s\n", attempts, step,
+                    (const char*)MFRC522::GetStatusCodeName(lastStatus));
+    }
+    if (millis() - start >= VALUE_READ_WINDOW_MS) break;
+    selected = reselect(uid4);
+    if (!selected) misses++;
+  }
+  Serial.printf("  value read gave up after %u attempts, %u re-select misses (%lu ms)\n",
+                attempts, misses, (unsigned long)(millis() - start));
+  return ReadResult::Error;
 }
 
 // Writes blocks 4-6 on the selected card, then reads them back to verify.
@@ -320,7 +377,7 @@ static void cmdRead() {
   if (!waitForCard(CARD_WAIT_MS)) { reply("@ERR timeout"); feedback(Fx::Error); return; }
   char val[CARD_VALUE_MAX + 1];
   size_t len = 0;
-  bool has = readCardValue(val, &len) && len > 0;
+  bool has = readCardValue(val, &len) == ReadResult::Value;
   endCard();
   if (has) replyHex("@VAL ", (const uint8_t*)val, len);
   else reply("@VAL none");
@@ -410,6 +467,7 @@ static void reportRc522Status() {
   Serial.print(F("  CommandReg=0x"));  Serial.print(cmd, HEX);
   Serial.print(F("  TxControlReg=0x"));Serial.print(tx, HEX);
   Serial.print(F("  antennaField=")); Serial.print(antennaOn ? F("ON") : F("OFF"));
+  Serial.print(F("  gain=")); Serial.print(rfid.PCD_GetAntennaGain() == MFRC522::RxGain_max ? F("max") : F("default"));
   Serial.print(F("  mode="));         Serial.print(modeName());
   Serial.print(F("  provisioned="));  Serial.println(cfg.hasKey ? F("yes") : F("no"));
 
@@ -443,17 +501,22 @@ static void handleTap() {
   if (cfg.mode == MODE_VALUE) {
     char val[CARD_VALUE_MAX + 1];
     size_t len = 0;
-    bool has = readCardValue(val, &len) && len > 0;
+    ReadResult r = readCardValue(val, &len);
     endCard();
-    if (has) {
+    if (r == ReadResult::Value) {
       Serial.print(F("  value (typed)         : "));
       Serial.println(val);
       typeLine(val, len);
       feedback(Fx::Ok);
-    } else {
+    } else if (r == ReadResult::NoValue) {
       Serial.println(F("  no value on card -> typing UID"));
       typeLine(uidDec, 10);
       feedback(Fx::Fallback);
+    } else {
+      // The card may well hold a value; typing its UID instead would put the
+      // wrong data into the host. Type nothing and ask for another tap.
+      Serial.println(F("  value read failed -> nothing typed, tap again"));
+      feedback(Fx::Error);
     }
   } else {
     endCard();
@@ -484,6 +547,10 @@ void setup() {
   SPI.begin();
 
   rfid.PCD_Init();
+  // Max receiver gain (48 dB, default is 33 dB): quick taps are read while the
+  // card is still far from the antenna, where the default gain gives garbled
+  // replies (collision / CRC errors) during the encrypted value read.
+  rfid.PCD_SetAntennaGain(MFRC522::RxGain_max);
 
   usb_hid.begin();
   // Wait for host enumeration, but never hang forever (works headless too).
