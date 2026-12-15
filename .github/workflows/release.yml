@@ -84,7 +84,7 @@ jobs:
           lipo -create -output dist/rfid-config \
             target/aarch64-apple-darwin/release/rfid-config \
             target/x86_64-apple-darwin/release/rfid-config
-          BIN="$PWD/dist/rfid-config" OUT="$PWD/dist" ./bundle-macos.sh
+          BIN="$PWD/dist/rfid-config" OUT="$PWD/dist" bash ./bundle-macos.sh
           codesign --force --deep --sign - "dist/RFID Reader Config.app"
           (cd dist && ditto -c -k --keepParent "RFID Reader Config.app" ../RFID-Reader-Config-macOS.zip)
 
@@ -127,8 +127,9 @@ jobs:
           if-no-files-found: error
 
   release:
-    if: startsWith(github.ref, 'refs/tags/v')
+    # Publishes whatever built, so one platform failing doesn't block the others.
     needs: build
+    if: always() && startsWith(github.ref, 'refs/tags/v') && needs.build.result != 'cancelled'
     runs-on: ubuntu-latest
     permissions:
       contents: write
